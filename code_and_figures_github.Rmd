@@ -1,6 +1,6 @@
 ---
 title: "Coastal Upwelling and El Niño Events Reduce Mesozooplankton Morphological Diversity in the Southern California Current Ecosystem"
-author: "Rubén Tournier-Broer, Mati Kahru, Sakina-Dorothée Ayata, Tristan Biard, Mark D. Ohman"
+author: "Rubén Tournier-Broer, Mati Kahru, Sakina Dorothée-Ayata, Tristan Biard, Mark D. Ohman"
 output: html_document
 ---
 
@@ -38,18 +38,146 @@ library(patchwork)
 library(scales)
 
 options(scipen = 999)
-project_root <- "."
+
 ```
 
 # Load data
 
 ```{r message=FALSE, warning=FALSE}
+project_root <- "."
+
 features_processed <- fread(
   file.path(project_root, "features_processed_final.csv")
 )
 
 # Convert to data frame
 features_processed <- as.data.frame(features_processed)
+
+str(features_processed)
+
+###
+
+
+# Load morphological and environmental data
+features_processed <- fread(
+  file.path(project_root, "features_processed_final.csv")
+) %>%
+  as.data.frame()
+
+# --------------------------------------------------
+# Add ENSO (monthly Niño 3.4 index)
+# --------------------------------------------------
+
+el_nino <- read.csv(
+  file.path(project_root, "nina34.anom.csv"),
+  header = TRUE,
+  sep = ","
+) %>%
+  rename(
+    El_nino3.4 = Nino.Anom.3.4.Index..using.NOAA.ERSST.v6.from.NCEI..missing.value..99.99.https...psl.noaa.gov.data.timeseries.month.
+  ) %>%
+  mutate(
+    Date_month = as.Date(Date)
+  ) %>%
+  filter(
+    year(Date_month) >= 2011,
+    year(Date_month) <= 2024
+  ) %>%
+  dplyr::select(Date_month, El_nino3.4)
+
+# --------------------------------------------------
+# Add transparency measurements
+# --------------------------------------------------
+
+transparence <- read.csv(
+  file.path(project_root, "transparence.csv"),
+  header = TRUE,
+  sep = ";"
+) %>%
+  mutate(
+    Mean = as.numeric(gsub(",", ".", Mean)),
+    Date_month = as.Date(
+      sprintf("%d-%02d-01", Year, Month)
+    ),
+    Year = as.integer(Year),
+    Transparency = Mean
+  ) %>%
+  dplyr::select(
+    Date_month,
+    Station,
+    Line,
+    Year,
+    Month,
+    Transparency
+  ) %>%
+  distinct()
+
+# --------------------------------------------------
+# Join ENSO and transparency to the main dataset
+# --------------------------------------------------
+
+features_processed <- features_processed %>%
+  mutate(
+    Date_month = as.Date(
+      paste0(Year_month, "/01"),
+      format = "%Y/%m/%d"
+    )
+  ) %>%
+  left_join(
+    el_nino,
+    by = "Date_month"
+  ) %>%
+  left_join(
+    transparence,
+    by = c("Date_month", "Station", "Line", "Year", "Month")
+  )
+
+# --------------------------------------------------
+# Apply environmental filters
+# --------------------------------------------------
+
+features_processed <- features_processed %>%
+  filter(
+    ChlorA > 0.002319212,
+    Temp_C > 8.528633
+  )
+
+# --------------------------------------------------
+# Remove unnecessary columns
+# --------------------------------------------------
+
+features_processed <- features_processed %>%
+  select(
+    -ends_with("_surf"),
+    -starts_with("sea_lvl"),
+    -error_flag,
+    -Month_real,
+    -Quarter,
+    -BEUTI,
+    -BEUTI_day_mean,
+    -mean_PSUW,
+    -mean_PEW,
+    -mean_ENPCW,
+    -id,
+    -Nitra_depth,
+    -Date_month,
+    -NPGO_index,
+    -PDO_index
+  )
+
+# Check final dataset
+str(features_processed)
+
+summary(features_processed$El_nino3.4)
+summary(features_processed$Transparency)
+
+# Export
+write.csv(
+  features_processed,
+  file.path(project_root, "features_processed_Zenodo.csv"),
+  row.names = FALSE
+)
+
 ```
 
 # Map chlorophyll-a
@@ -387,21 +515,15 @@ morpho_ind_scores <- cbind(
     Day,
     Station,
     Season,
-    #BEUTI_day_mean,
+    El_nino3.4,
+    Transparency,
     Lon,
     Lat,
     Coast_distance,
-    Nitra_depth,
     Temp_C,
-    #Temp_C_surf,
     O2_mlL,
-    #O2_mlL_surf,
     Sal_PSU,
-    #Sal_PSU_surf,
-    ChlorA,
-    #ChlorA_surf#,
-    #area,
-    #intensity_mean
+    ChlorA
   )
 )
 
@@ -938,45 +1060,52 @@ for (k in c(400, 100, 200, 800)) {
 }
 
 # Compute mean values for all variables and merge diversity metrics
+
 morpho_hypervolume <- morpho_ind_scores %>%
-  group_by(Year_month, Line, Station, Year, Month, Season, Coast_distance, Lat, Lon) %>%
+  group_by(
+    Year_month, Line, Station, Year, Month, Season,
+    Coast_distance, Lat, Lon
+  ) %>%
   summarise(
-    #BEUTI_day_mean = mean(BEUTI_day_mean, na.rm = TRUE),
-    Nitra_depth = mean(Nitra_depth, na.rm = TRUE),
     ChlorA = mean(ChlorA, na.rm = TRUE),
-    #ChlorA_surf = mean(ChlorA_surf, na.rm = TRUE),
     Temp_C = mean(Temp_C, na.rm = TRUE),
-    #Temp_C_surf = mean(Temp_C_surf, na.rm = TRUE),
     Sal_PSU = mean(Sal_PSU, na.rm = TRUE),
-    #Sal_PSU_surf = mean(Sal_PSU_surf, na.rm = TRUE),
     O2_mlL = mean(O2_mlL, na.rm = TRUE),
-    #O2_mlL_surf = mean(O2_mlL_surf, na.rm = TRUE),
+    El_nino3.4 = first(El_nino3.4),
+    Transparency = first(Transparency),
+    # Morphological dimensions
     Dim1_mean = mean(Dim.1, na.rm = TRUE),
     Dim2_mean = mean(Dim.2, na.rm = TRUE),
     Dim3_mean = mean(Dim.3, na.rm = TRUE),
     Dim4_mean = mean(Dim.4, na.rm = TRUE),
+
     Dim1_median = median(Dim.1, na.rm = TRUE),
     Dim2_median = median(Dim.2, na.rm = TRUE),
     Dim3_median = median(Dim.3, na.rm = TRUE),
     Dim4_median = median(Dim.4, na.rm = TRUE),
-    .groups = 'drop'
+
+    .groups = "drop"
   ) %>%
-  cbind(MRic_400 = richness_400$FRic_normalized,
-        MDiv_400 = divergence_400$FDiv,
-        MEve_400 = eveness_400$FEve,
-        MRic_100 = richness_100$FRic_normalized,
-        MDiv_100 = divergence_100$FDiv,
-        MEve_100 = eveness_100$FEve,
-        MRic_200 = richness_200$FRic_normalized,
-        MDiv_200 = divergence_200$FDiv,
-        MEve_200 = eveness_200$FEve,
-        MRic_800 = richness_800$FRic_normalized,
-        MDiv_800 = divergence_800$FDiv,
-        MEve_800 = eveness_800$FEve
-        ) %>%
-  mutate(Coast_distance = round(Coast_distance, 1),
-         Year_month_date    = ym(Year_month),
-         Year_month_numeric = as.numeric(Year_month_date))
+  cbind(
+    MRic_400 = richness_400$FRic_normalized,
+    MDiv_400 = divergence_400$FDiv,
+    MEve_400 = eveness_400$FEve,
+    MRic_100 = richness_100$FRic_normalized,
+    MDiv_100 = divergence_100$FDiv,
+    MEve_100 = eveness_100$FEve,
+    MRic_200 = richness_200$FRic_normalized,
+    MDiv_200 = divergence_200$FDiv,
+    MEve_200 = eveness_200$FEve,
+    MRic_800 = richness_800$FRic_normalized,
+    MDiv_800 = divergence_800$FDiv,
+    MEve_800 = eveness_800$FEve
+  ) %>%
+  mutate(
+    Coast_distance = round(Coast_distance, 1),
+    Year_month_date = ym(Year_month),
+    Year_month_numeric = as.numeric(Year_month_date)
+  )
+
 ```
 
 ## By taxon
@@ -2369,118 +2498,55 @@ Abd_Bio_Year_taxa
 ggsave("FigS13.png", plot = Abd_Bio_Year_taxa, units = "in", width = 5, height = 4, dpi = 1200, device = "png")
 ```
 
-## Add transparency and climate variables
-
-```{r}
-el_nino <-
-  read.csv(
-    file.path(project_root, "nina34.anom.csv"),
-    header = TRUE, sep = ","
-  )
-el_nino <- el_nino %>%
-  rename(value = Nino.Anom.3.4.Index..using.NOAA.ERSST.v6.from.NCEI..missing.value..99.99.https...psl.noaa.gov.data.timeseries.month.)
-# Step 1: Convert 'Date' to Date format
-el_nino$Date <- as.Date(el_nino$Date)
-# Step 2: Filter years 2011 to 2024
-el_nino_filtered <- el_nino %>%
-  filter(year(Date) >= 2011, year(Date) <= 2024)
-
-transparence <-
-  read.csv(
-    file.path(project_root, "transparence.csv"),
-    header = TRUE, sep = ";"
-  )
-
-transparence <- transparence %>%
-  mutate(
-    # Convert commas to dots for decimal numbers
-    Mean = as.numeric(gsub(",", ".", Mean)),
-    StDev = as.numeric(gsub(",", ".", Mean)),
-    Date = as.Date(sprintf("%d-%02d-01", Year, Month)),
-    Year = as.factor(Year)
-  )
-
-transparence <- transparence %>%
-  dplyr::select(
-    Date = Date,
-    Station = Station,
-    Line = Line,
-    Year = Year,
-    Month = Month,
-    Transparency = Mean
-  )
-
-morpho_hv_clean <- morpho_hypervolume
-
-morpho_hv_clean$Date <- morpho_hv_clean$Year_month
-morpho_hv_clean$Date <- as.Date(paste0(morpho_hv_clean$Date, "/01"), format = "%Y/%m/%d")
-
-morpho_hv_clean <- morpho_hv_clean %>%
-  left_join(el_nino_filtered %>% dplyr::select(Date, value), by = "Date") %>%
-  rename(El_nino3.4 = value)
-
-morpho_hv_clean$Year <- as.factor(morpho_hv_clean$Year)
-
-morpho_hv_clean <- morpho_hv_clean %>%
-  left_join(transparence, by = c("Date", "Station", "Line", "Year", "Month"))
-
-# Filter out extreme
-morpho_hv_clean <- morpho_hv_clean %>%
-  filter(ChlorA > 0.002319212)
-morpho_hv_clean <- morpho_hv_clean %>%
-  filter(Temp_C > 8.528633)
-
-```
-
 # Generalized additive models
 
 ### Model fitting
 
 ```{r message=FALSE, warning=FALSE}
 # Delete lines with NA
-morpho_hv_clean <- morpho_hv_clean %>%
+morpho_hypervolume <- morpho_hypervolume %>%
   drop_na("Sal_PSU", "Temp_C", "O2_mlL", "ChlorA")
 
 # Make
-morpho_hv_clean$Year <- as.numeric(morpho_hv_clean$Year)
+morpho_hypervolume$Year <- as.numeric(morpho_hypervolume$Year)
 
 # Check correlation
-cor(morpho_hv_clean[, c("Sal_PSU", "Temp_C", "O2_mlL", "ChlorA", "Year", "Coast_distance",
+cor(morpho_hypervolume[, c("Sal_PSU", "Temp_C", "O2_mlL", "ChlorA", "Year", "Coast_distance",
                                  "El_nino3.4", "Transparency"
                                  )], method = "spearman")
 
 # Define reference category for season
-morpho_hv_clean$Season <- relevel(
-  factor(morpho_hv_clean$Season),
+morpho_hypervolume$Season <- relevel(
+  factor(morpho_hypervolume$Season),
   ref = "Winter"
 )
 
 # Transform data to log for normality
-morpho_hv_clean$ChlorA_transform <- log(morpho_hv_clean$ChlorA)
+morpho_hypervolume$ChlorA_transform <- log(morpho_hypervolume$ChlorA)
 
-morpho_hv_clean$Station <- as.factor(morpho_hv_clean$Station)
-morpho_hv_clean$Year <- substr(morpho_hv_clean$Year_month, 1, 4)
-morpho_hv_clean$Year <- as.integer(morpho_hv_clean$Year)
+morpho_hypervolume$Station <- as.factor(morpho_hypervolume$Station)
+morpho_hypervolume$Year <- substr(morpho_hypervolume$Year_month, 1, 4)
+morpho_hypervolume$Year <- as.integer(morpho_hypervolume$Year)
 
-morpho_hv_clean <- morpho_hv_clean %>%
+morpho_hypervolume <- morpho_hypervolume %>%
   mutate(
     Season = factor(Season, levels = c("Winter", "Spring", "Summer", "Fall"))
   )
 
-morpho_hv_clean$Nino_q <- cut(
-  morpho_hv_clean$El_nino3.4,
+morpho_hypervolume$Nino_q <- cut(
+  morpho_hypervolume$El_nino3.4,
   breaks = c(-Inf, -1, 1, Inf),
   labels = c("La Nina", "Neutral", "El Nino")
 )
 
-morpho_hv_clean$Season_Line <- interaction(
-  morpho_hv_clean$Season,
-  morpho_hv_clean$Line,
+morpho_hypervolume$Season_Line <- interaction(
+  morpho_hypervolume$Season,
+  morpho_hypervolume$Line,
   drop = TRUE
 )
 
-morpho_hv_clean$Nino_q <- relevel(morpho_hv_clean$Nino_q, ref = "Neutral")
-morpho_hv_clean$Line <- as.factor(morpho_hv_clean$Line)
+morpho_hypervolume$Nino_q <- relevel(morpho_hypervolume$Nino_q, ref = "Neutral")
+morpho_hypervolume$Line <- as.factor(morpho_hypervolume$Line)
 
 mega_gam_rich <- gam(
   MRic_400 ~
@@ -2492,7 +2558,7 @@ mega_gam_rich <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -2513,7 +2579,7 @@ mega_gam_eve <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -2533,7 +2599,7 @@ mega_gam_div <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -2553,7 +2619,7 @@ mega_gam_PC1 <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -2573,7 +2639,7 @@ mega_gam_PC2 <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -2593,7 +2659,7 @@ mega_gam_PC3 <- gam(
     #s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -5637,7 +5703,7 @@ facet_labels <- data.frame(
   label = c("A", "B")
 )
 
-p1 <- ggplot(morpho_hv_clean, aes(x = Year, y = Temp_C, fill = Line)) +
+p1 <- ggplot(morpho_hypervolume, aes(x = Year, y = Temp_C, fill = Line)) +
   annotate("rect", xmin = 2015, xmax = 2016, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2023, xmax = 2024, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf, fill = "grey", alpha = 0.3) +
@@ -5685,7 +5751,7 @@ facet_labels <- data.frame(
   label = c("C", "D")
 )
 
-p2 <- ggplot(morpho_hv_clean, aes(x=Year, y=Sal_PSU, fill = Line)) +
+p2 <- ggplot(morpho_hypervolume, aes(x=Year, y=Sal_PSU, fill = Line)) +
   annotate("rect", xmin = 2015, xmax = 2016, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2023, xmax = 2024, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf, fill = "grey", alpha = 0.3) +
@@ -5728,7 +5794,7 @@ facet_labels <- data.frame(
   label = c("E", "F")
 )
 
-p3 <- ggplot(morpho_hv_clean, aes(x=Year, y=ChlorA_transform, fill = Line)) +
+p3 <- ggplot(morpho_hypervolume, aes(x=Year, y=ChlorA_transform, fill = Line)) +
   annotate("rect", xmin = 2015, xmax = 2016, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2023, xmax = 2024, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf, fill = "grey", alpha = 0.3) +
@@ -5772,7 +5838,7 @@ facet_labels <- data.frame(
   label = c("G", "H")
 )
 
-p4 <- ggplot(morpho_hv_clean, aes(x=Year, y=Transparency, fill = Line)) +
+p4 <- ggplot(morpho_hypervolume, aes(x=Year, y=Transparency, fill = Line)) +
   annotate("rect", xmin = 2015, xmax = 2016, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2023, xmax = 2024, ymin = -Inf, ymax = Inf, fill = "darkgrey", alpha = 0.7) +
   annotate("rect", xmin = 2020, xmax = 2022, ymin = -Inf, ymax = Inf, fill = "grey", alpha = 0.3) +
@@ -5821,7 +5887,7 @@ facet_labels <- data.frame(
   label = c("A", "B")
 )
 
-p1 <- ggplot(morpho_hv_clean, aes(x=Coast_distance, y=Temp_C, fill = Line)) +
+p1 <- ggplot(morpho_hypervolume, aes(x=Coast_distance, y=Temp_C, fill = Line)) +
   geom_boxplot(aes(group=Coast_distance), width = 20, linewidth = 0.2, outlier.size = 0.1) +
   scale_x_reverse() +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
@@ -5860,7 +5926,7 @@ facet_labels <- data.frame(
   label = c("C", "D")
 )
 
-p2 <- ggplot(morpho_hv_clean, aes(x=Coast_distance, y=Sal_PSU, fill = Line)) +
+p2 <- ggplot(morpho_hypervolume, aes(x=Coast_distance, y=Sal_PSU, fill = Line)) +
   geom_boxplot(aes(group=Coast_distance), width = 20, linewidth = 0.2, outlier.size = 0.1) +
   scale_x_reverse() +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
@@ -5899,7 +5965,7 @@ facet_labels <- data.frame(
   label = c("E", "F")
 )
 
-p3 <- ggplot(morpho_hv_clean, aes(x=Coast_distance, y=ChlorA, fill = Line)) +
+p3 <- ggplot(morpho_hypervolume, aes(x=Coast_distance, y=ChlorA, fill = Line)) +
   geom_boxplot(aes(group=Coast_distance), width = 20, linewidth = 0.2, outlier.size = 0.1) +
   scale_x_reverse() +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
@@ -5939,7 +6005,7 @@ facet_labels <- data.frame(
   label = c("G", "H")
 )
 
-p4 <- ggplot(morpho_hv_clean, aes(x=Coast_distance, y=Transparency, fill = Line)) +
+p4 <- ggplot(morpho_hypervolume, aes(x=Coast_distance, y=Transparency, fill = Line)) +
   geom_boxplot(aes(group=Coast_distance), width = 20, linewidth = 0.2, outlier.size = 0.1) +
   scale_x_reverse() +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
@@ -5983,7 +6049,7 @@ facet_labels <- data.frame(
   label = c("A", "B")
 )
 
-p1 <- ggplot(morpho_hv_clean, aes(x=Season, y=Temp_C, fill = Line)) +
+p1 <- ggplot(morpho_hypervolume, aes(x=Season, y=Temp_C, fill = Line)) +
   geom_boxplot(aes(group=Season), linewidth = 0.2, outlier.size = 0.1) +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
   facet_wrap(Line ~ ., scales = "fixed", nrow = 1,
@@ -6021,7 +6087,7 @@ facet_labels <- data.frame(
   label = c("C", "D")
 )
 
-p2 <- ggplot(morpho_hv_clean, aes(x=Season, y=Sal_PSU, fill = Line)) +
+p2 <- ggplot(morpho_hypervolume, aes(x=Season, y=Sal_PSU, fill = Line)) +
   geom_boxplot(aes(group=Season), linewidth = 0.2, outlier.size = 0.1) +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
   facet_wrap(Line ~ ., scales = "fixed", nrow = 1,
@@ -6059,7 +6125,7 @@ facet_labels <- data.frame(
   label = c("E", "F")
 )
 
-p3 <- ggplot(morpho_hv_clean, aes(x=Season, y=ChlorA, fill = Line)) +
+p3 <- ggplot(morpho_hypervolume, aes(x=Season, y=ChlorA, fill = Line)) +
   geom_boxplot(aes(group=Season), linewidth = 0.2, outlier.size = 0.1) +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
   scale_y_log10() +
@@ -6098,7 +6164,7 @@ facet_labels <- data.frame(
   label = c("G", "H")
 )
 
-p4 <- ggplot(morpho_hv_clean, aes(x=Season, y=Transparency, fill = Line)) +
+p4 <- ggplot(morpho_hypervolume, aes(x=Season, y=Transparency, fill = Line)) +
   geom_boxplot(aes(group=Season), linewidth = 0.2, outlier.size = 0.1) +
   geom_smooth(color = "black", method = "loess", na.rm = TRUE, linewidth = 0.5) +
   facet_wrap(Line ~ ., scales = "fixed", nrow = 1,
@@ -6150,7 +6216,7 @@ mega_gam_rich_100 <- gam(
     s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -6170,7 +6236,7 @@ mega_gam_rich_200 <- gam(
     s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -6190,7 +6256,7 @@ mega_gam_rich_400 <- gam(
     s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
@@ -6210,7 +6276,7 @@ mega_gam_rich_800 <- gam(
     s(Transparency) +
     Nino_q +
     Season + Line + Season:Line,
-  data   = morpho_hv_clean,
+  data   = morpho_hypervolume,
   select = "TRUE",
   method = "REML"
 )
